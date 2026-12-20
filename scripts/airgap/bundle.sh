@@ -234,6 +234,12 @@ airgap_key_url: "{{ airgap_mirror_url }}/apt/deepops-airgap.asc"
 # default route, name the interface that carries cluster traffic.
 # hosts_network_interface: "eth0"
 
+# NVSwitch systems (HGX/DGX H100, H200, B200, B300): Fabric Manager is required.
+# nvidia_fabric_manager_install: true
+# B200/B300 (NVLink 5) also need these two:
+# nvidia_fabric_manager_nvlink5: true
+# nvidia_driver_ubuntu_use_open_kernel_modules: true
+
 # Versions pinned to what the bundle contains.
 slurm_version: "${SLURM_VERSION}"
 hwloc_version: "${HWLOC_VERSION}"
