@@ -1,7 +1,8 @@
 # Deploying a Slurm cluster offline
 
 This guide deploys `playbooks/slurm-cluster.yml` on Ubuntu 22.04 or 24.04 nodes
-that have no Internet access. A host with Internet access builds a bundle; at the
+that have no Internet access. For RHEL 9 nodes, see
+[slurm-cluster-rhel.md](slurm-cluster-rhel.md). A host with Internet access builds a bundle; at the
 site, one host (the mirror host) serves that bundle over HTTP and as a container
 registry, and DeepOps is pointed at it with a single extra-vars file.
 
@@ -211,8 +212,8 @@ contains these packages, so no rebuild is needed.
 
 ## Limitations
 
-- Only Ubuntu 22.04 and 24.04 on x86_64 are covered. RHEL family nodes need the
-  mirrors described in [mirror-rpm-repos.md](mirror-rpm-repos.md).
+- This guide covers Ubuntu 22.04 and 24.04 on x86_64. RHEL 9 is covered by
+  [slurm-cluster-rhel.md](slurm-cluster-rhel.md).
 - DGX OS nodes install CUDA and DCGM from the DGX repositories, which the bundle
   does not mirror. `apt-client.sh` disables those sources too.
 - The bundle covers the default `slurm-cluster.yml` settings. Optional parts
