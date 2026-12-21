@@ -138,6 +138,18 @@ Ubuntu release.
    interface, so without it the names do not resolve and the NFS mount fails.
    Then edit `config/inventory` as for an online install.
 
+   Let Enroot pull from the mirror registry, which serves plain HTTP. Without
+   this, `srun --container-image=10.0.0.5:5001#...` fails with
+   `curl: (35) ... wrong version number`:
+
+   ```bash
+   sed -i '/^enroot_config: |$/a\  ENROOT_ALLOW_HTTP yes' config/group_vars/all.yml
+   ```
+
+   The line goes into `enroot_config` in `config/group_vars/all.yml` rather
+   than `airgap.yml`: extra-vars replace the whole variable, which would drop
+   the other Enroot settings.
+
 4. Authorize the controller's own SSH key in the Ansible user's home on the
    first `slurm-master` host. With the default `nfs_exports` and `nfs_mounts`
    in `config/group_vars/slurm-cluster.yml`, `slurm-cluster.yml` mounts that
