@@ -1,0 +1,73 @@
+# RHEL 9 packages that playbooks/slurm-cluster.yml installs with the default
+# config plus the settings in the generated airgap.yml (prebuilt Slurm, so no
+# build dependencies and no CRB). scripts/airgap/rhel-fetch.sh resolves these
+# against the RHEL DVD (BaseOS and AppStream) and the third-party repositories,
+# and keeps only the packages that are not on the DVD. The DVD itself is not
+# copied into the bundle; the mirror serves the customer's own DVD.
+#
+# The driver (dnf module nvidia-driver:<branch>-dkms), CUDA, DCGM, Docker, the
+# container toolkit, Enroot and the kernel packages are added by rhel-fetch.sh
+# from its settings.
+# Keep this list in sync when a role starts installing a new package.
+
+# scripts/setup.sh (controller); python3.12 because Ansible 10 needs 3.10+
+git
+python3.12
+python3.12-pip
+python3-libselinux
+sshpass
+wget
+
+# roles/standalone-container-registry and the docker play (Ansible docker modules)
+python3-docker
+python3-pip
+
+# playbooks/bootstrap, roles/facts, chrony, NFS
+python3
+sudo
+pciutils
+chrony
+nfs-utils
+
+# roles/slurm: controller
+mariadb-server
+python3-PyMySQL
+s-nail
+policycoreutils-python-utils
+munge
+
+# roles/slurm: runtime libraries of the prebuilt Slurm (slurm_runtime_deps)
+dbus-libs
+http-parser
+json-c
+libevent
+mariadb-connector-c
+munge-libs
+numactl-libs
+pam
+zlib
+
+# roles/nhc and roles/pyxis compile small sources on the nodes
+gcc
+make
+
+# roles/lmod
+Lmod
+tcsh
+
+# nvidia.enroot installs these before Enroot itself (rhel-fetch.sh adds the
+# Enroot RPMs, so their own dependencies resolve too)
+bash-completion
+jq
+parallel
+pigz
+zstd
+
+# EPEL release package: playbooks/airgap/yum-mirror-client.yml installs it and
+# turns its online repositories off, so roles that install epel_package find it
+# in place.
+epel-release
+
+# NVIDIA driver. The kernel packages for the nodes' kernel are added by
+# rhel-fetch.sh (TARGET_KERNEL).
+dkms
