@@ -1,10 +1,18 @@
 #!/usr/bin/env bash
 # Build an offline bundle for deploying a DeepOps Slurm cluster on
-# air-gapped Ubuntu nodes. Run on a Linux host with Internet access and
-# Docker. See docs/airgap/slurm-cluster.md.
+# air-gapped Ubuntu or RHEL 9 nodes. Run on a Linux host with Internet access
+# and Docker. See docs/airgap/slurm-cluster.md.
 #
 #   TARGET_KERNELS="$(ssh node1 uname -r)" UBUNTU_VERSION=22.04 \
 #       ./scripts/airgap/bundle.sh
+#
+#   DISTRO=rhel9 RHEL_DVD=/mnt/rhel9 SLURM_ARCHIVE=/path/slurm-...tar.gz \
+#       ./scripts/airgap/bundle.sh
+#
+# For RHEL 9, RHEL_DVD is the mounted installation DVD of the release the nodes
+# run (it is read, not copied: the mirror serves the site's own DVD), and
+# SLURM_ARCHIVE is an archive made by slurm_build_once on an EL9 host, so the
+# nodes need no CRB build dependencies (see docs/airgap/slurm-cluster.md).
 #
 # Output: OUT_DIR (default ./deepops-airgap-<ubuntu>) containing
 #   deepops/        this repository with Galaxy content and kubespray vendored
@@ -18,14 +26,26 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
+DISTRO="${DISTRO:-ubuntu}"                              # ubuntu or rhel9
 UBUNTU_VERSION="${UBUNTU_VERSION:-22.04}"
 TARGET_KERNELS="${TARGET_KERNELS:-}"
-OUT_DIR="${OUT_DIR:-${PWD}/deepops-airgap-${UBUNTU_VERSION}}"
+TARGET_KERNEL="${TARGET_KERNEL:-}"                    # rhel9: uname -r of the nodes (default: the DVD's)
+RHEL_DVD="${RHEL_DVD:-}"
+SLURM_ARCHIVE="${SLURM_ARCHIVE:-}"
+if [ "${DISTRO}" = rhel9 ]; then
+    OUT_DIR="${OUT_DIR:-${PWD}/deepops-airgap-rhel9}"
+else
+    OUT_DIR="${OUT_DIR:-${PWD}/deepops-airgap-${UBUNTU_VERSION}}"
+fi
 NVIDIA_DRIVER_BRANCH="${NVIDIA_DRIVER_BRANCH:-580}"
 CUDA_PACKAGE="${CUDA_PACKAGE:-cuda-toolkit-13-0}"     # becomes cuda_version
 DCGM_PACKAGE="${DCGM_PACKAGE:-datacenter-gpu-manager}" # roles/nvidia_dcgm dcgm_pkg_name
 DOCKER_VERSION="${DOCKER_VERSION:-28.3.3}"            # kubespray docker_version 28.3
-CONTAINERD_VERSION="${CONTAINERD_VERSION:-1.6.32-1}"   # kubespray docker_containerd_version 1.6.32
+if [ "${DISTRO}" = rhel9 ]; then
+    CONTAINERD_VERSION="${CONTAINERD_VERSION:-1.6.32-3.1.el9}"
+else
+    CONTAINERD_VERSION="${CONTAINERD_VERSION:-1.6.32-1}"   # kubespray docker_containerd_version 1.6.32
+fi
 WITH_HPCSDK="${WITH_HPCSDK:-0}"                        # 1 = include the NVIDIA HPC SDK (several GB)
 RESUME="${RESUME:-0}"                                  # 1 = reuse apt packages already in OUT_DIR
 
@@ -36,18 +56,33 @@ JINJA2_VERSION="${JINJA2_VERSION:-3.1.5}"
 JMESPATH_VERSION="${JMESPATH_VERSION:-1.1.0}"
 MARKUPSAFE_VERSION="${MARKUPSAFE_VERSION:-3.0.2}"
 # docker run -e VAR passes only exported variables into the fetch container.
-export NVIDIA_DRIVER_BRANCH CUDA_PACKAGE DCGM_PACKAGE DOCKER_VERSION CONTAINERD_VERSION TARGET_KERNELS \
+export NVIDIA_DRIVER_BRANCH CUDA_PACKAGE DCGM_PACKAGE DOCKER_VERSION CONTAINERD_VERSION TARGET_KERNELS TARGET_KERNEL \
     ANSIBLE_VERSION ANSIBLE_LINT_VERSION JINJA2_VERSION JMESPATH_VERSION MARKUPSAFE_VERSION
 
 log() { echo "[bundle] $*"; }
 die() { echo "[bundle] ERROR: $*" >&2; exit 1; }
 
-case "${UBUNTU_VERSION}" in
-    22.04) CODENAME=jammy ;;
-    24.04) CODENAME=noble ;;
-    *) die "UBUNTU_VERSION must be 22.04 or 24.04 (got ${UBUNTU_VERSION})" ;;
+case "${DISTRO}" in
+    ubuntu)
+        RELEASE_LINE="ubuntu=${UBUNTU_VERSION}"
+        case "${UBUNTU_VERSION}" in
+            22.04) CODENAME=jammy ;;
+            24.04) CODENAME=noble ;;
+            *) die "UBUNTU_VERSION must be 22.04 or 24.04 (got ${UBUNTU_VERSION})" ;;
+        esac
+        [ -n "${TARGET_KERNELS}" ] || die "set TARGET_KERNELS to 'uname -r' of the target nodes (space separated); linux-headers and linux-tools must match the running kernel"
+        ;;
+    rhel9)
+        CODENAME=el9
+        [ -d "${RHEL_DVD}/BaseOS/Packages" ] || die "set RHEL_DVD to the mounted RHEL 9 DVD (sudo mount -o loop,ro rhel-9.x-x86_64-dvd.iso /mnt/rhel9)"
+        [ -f "${SLURM_ARCHIVE}" ] || die "set SLURM_ARCHIVE to a Slurm archive built with slurm_build_once on an EL9 host"
+        [ "${RESUME}" = "1" ] && die "RESUME=1 is not supported with DISTRO=rhel9"
+        DVD_KERNEL=$(cd "${RHEL_DVD}/BaseOS/Packages" && ls kernel-core-[0-9]*.rpm | sed -E 's/^kernel-core-//; s/\.rpm$//' | sort -V | tail -1)
+        TARGET_KERNEL="${TARGET_KERNEL:-${DVD_KERNEL}}"
+        RELEASE_LINE="dvd=$(sed -n 2p "${RHEL_DVD}/.discinfo" 2>/dev/null)"
+        ;;
+    *) die "DISTRO must be ubuntu or rhel9 (got ${DISTRO})" ;;
 esac
-[ -n "${TARGET_KERNELS}" ] || die "set TARGET_KERNELS to 'uname -r' of the target nodes (space separated); linux-headers and linux-tools must match the running kernel"
 for c in docker git curl gpg; do command -v "${c}" >/dev/null || die "'${c}' is required on the bundle host"; done
 docker info >/dev/null 2>&1 || die "docker is not running or not usable by this user"
 if [ -e "${OUT_DIR}" ]; then
@@ -81,7 +116,8 @@ role_default() {
     echo "${v}"
 }
 
-mkdir -p "${OUT_DIR}"/{mirror/apt,mirror/files,images,wheels}
+mkdir -p "${OUT_DIR}"/{mirror/files,images,wheels}
+[ "${DISTRO}" = rhel9 ] || mkdir -p "${OUT_DIR}/mirror/apt"
 WORK="${OUT_DIR}.work"
 mkdir -p "${WORK}"
 trap 'rm -rf "${WORK}"' EXIT
@@ -98,9 +134,21 @@ export GNUPGHOME="${WORK}/gnupg"
 mkdir -p "${GNUPGHOME}" && chmod 700 "${GNUPGHOME}"
 gpg --batch --quiet --pinentry-mode loopback --passphrase '' --quick-gen-key "DeepOps air-gap mirror $(date +%Y%m%d)" rsa3072 sign never
 KEY_FPR=$(gpg --batch --with-colons --list-keys | awk -F: '/^fpr:/ {print $10; exit}')
+log "signing key ${KEY_FPR}"
+D="${OUT_DIR}/deepops/roles"
+if [ "${DISTRO}" = rhel9 ]; then
+# 3. RPM repositories, wheels, Galaxy content (inside rockylinux:9) ---------------
+log "fetching RPMs and wheels in rockylinux:9 against ${RHEL_DVD}"
+docker run --rm --security-opt label=disable \
+    -e NVIDIA_DRIVER_BRANCH -e CUDA_PACKAGE -e DCGM_PACKAGE -e DOCKER_VERSION -e CONTAINERD_VERSION -e TARGET_KERNEL \
+    -e KEY_FPR="${KEY_FPR}" -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+    -e ANSIBLE_VERSION -e ANSIBLE_LINT_VERSION -e JINJA2_VERSION -e JMESPATH_VERSION -e MARKUPSAFE_VERSION \
+    -v "${SCRIPT_DIR}:/airgap:ro" -v "${RHEL_DVD}:/iso:ro" -v "${OUT_DIR}/mirror:/out" \
+    -v "${OUT_DIR}/deepops:/deepops" -v "${GNUPGHOME}:/gnupg" \
+    "$(qualify rockylinux/rockylinux:9)" bash /airgap/rhel-fetch.sh
+else
 gpg --batch --armor --export "${KEY_FPR}" > "${OUT_DIR}/mirror/apt/deepops-airgap.asc"
 gpg --batch --export "${KEY_FPR}" > "${OUT_DIR}/mirror/apt/deepops-airgap.gpg"
-log "apt signing key ${KEY_FPR}"
 
 # 3. apt repositories, wheels, Galaxy content (inside ubuntu:<version>) ----------
 log "fetching apt packages and wheels in ubuntu:${UBUNTU_VERSION}"
@@ -111,11 +159,11 @@ docker run --rm --security-opt label=disable \
     -v "${SCRIPT_DIR}:/airgap:ro" -v "${OUT_DIR}/mirror:/out" -v "${OUT_DIR}/deepops:/deepops" \
     -v "${GNUPGHOME}:/gnupg" \
     "$(qualify "ubuntu:${UBUNTU_VERSION}")" bash /airgap/container-fetch.sh
+fi
 mv "${OUT_DIR}/mirror/wheels/${CODENAME}" "${OUT_DIR}/wheels/${CODENAME}"
 rmdir "${OUT_DIR}/mirror/wheels"
 
 # 4. Source tarballs and debs fetched by roles -------------------------------------
-D="${OUT_DIR}/deepops/roles"
 SLURM_VERSION=$(role_default "${D}/slurm/defaults/main.yml" slurm_version)
 HWLOC_VERSION=$(role_default "${D}/slurm/defaults/main.yml" hwloc_version)
 PMIX_VERSION=$(role_default "${D}/slurm/defaults/main.yml" pmix_version)
@@ -132,6 +180,15 @@ fetch "https://download.open-mpi.org/release/hwloc/${HWLOC_TAG}/hwloc-${HWLOC_VE
 fetch "https://github.com/openpmix/openpmix/releases/download/v${PMIX_VERSION}/pmix-${PMIX_VERSION}.tar.bz2" "pmix-${PMIX_VERSION}.tar.bz2"
 fetch "https://github.com/mej/nhc/releases/download/${NHC_VERSION}/lbnl-nhc-${NHC_VERSION}.tar.xz" "lbnl-nhc-${NHC_VERSION}.tar.xz"
 fetch "https://github.com/NVIDIA/pyxis/archive/v${PYXIS_VERSION}.tar.gz" "pyxis-${PYXIS_VERSION}.tar.gz"
+if [ "${DISTRO}" = rhel9 ]; then
+# The prebuilt Slurm goes into the slurm role's files/ directory, where the
+# relative slurm_build_archive_src in airgap.yml finds it.
+want="slurm-${SLURM_VERSION}-hwloc-${HWLOC_VERSION}-pmix-${PMIX_VERSION}.tar.gz"
+[ "$(basename "${SLURM_ARCHIVE}")" = "${want}" ] \
+    || die "SLURM_ARCHIVE is $(basename "${SLURM_ARCHIVE}") but this checkout builds ${want}"
+mkdir -p "${D}/slurm/files"
+cp "${SLURM_ARCHIVE}" "${D}/slurm/files/${want}"
+else
 fetch "https://github.com/NVIDIA/enroot/releases/download/v${ENROOT_VERSION}/enroot_${ENROOT_VERSION}-${ENROOT_RELEASE}_amd64.deb" "enroot_${ENROOT_VERSION}-${ENROOT_RELEASE}_amd64.deb"
 fetch "https://github.com/NVIDIA/enroot/releases/download/v${ENROOT_VERSION}/enroot+caps_${ENROOT_VERSION}-${ENROOT_RELEASE}_amd64.deb" "enroot+caps_${ENROOT_VERSION}-${ENROOT_RELEASE}_amd64.deb"
 fetch "https://raw.githubusercontent.com/NVIDIA/nvidia-docker/master/nvidia-docker" "nvidia-docker"
@@ -153,6 +210,7 @@ docker run --rm --security-opt label=disable \
         done
         [ -z "$missing" ] || { echo "enroot needs packages that are not in the bundle:$missing (add them to scripts/airgap/packages.txt)" >&2; exit 1; }' \
     || die "enroot dependencies missing from the base repository"
+fi
 HPCSDK_LINE="slurm_install_hpcsdk: false"
 if [ "${WITH_HPCSDK}" = "1" ]; then
     H="${D}/nvidia_hpc_sdk/defaults/main.yml"
@@ -212,9 +270,60 @@ for entry in "${IMAGES[@]}"; do
 done
 
 # 6. Extra-vars file, serve.sh and manifest ----------------------------------------
+# Package repositories, per distribution
+if [ "${DISTRO}" = rhel9 ]; then
+DISTRO_LABEL="RHEL 9 (el9)"
+KEY_URL_LINE='airgap_rpm_keys: "{{ airgap_mirror_url }}/rpm/el9/keys"'
+OPEN_MODULES_LINE='# nvidia_driver_package_version: "'"${NVIDIA_DRIVER_BRANCH}"'-open"'
+REPO_VARS=$(cat <<EOF
+# Prebuilt Slurm (roles/slurm/files/): no host builds, so the nodes need no CRB
+# build dependencies.
+slurm_build_archive_src: "slurm-${SLURM_VERSION}-hwloc-${HWLOC_VERSION}-pmix-${PMIX_VERSION}.tar.gz"
+
+# RPM repositories served by the mirror; each keeps its vendor's signatures.
+# The DVD (BaseOS, AppStream) and EPEL are set up by playbooks/airgap/apt-mirror-client.yml,
+# which also installs epel-release and turns its online repositories off.
+epel_package: "epel-release"
+epel_key_url: "{{ airgap_rpm_keys }}/RPM-GPG-KEY-EPEL-9"
+epel_repo_key: "{{ airgap_rpm_keys }}/RPM-GPG-KEY-EPEL-9"
+nvidia_driver_rhel_cuda_repo_baseurl: "{{ airgap_mirror_url }}/rpm/el9/cuda/"
+nvidia_driver_rhel_cuda_repo_gpgkey: "{{ airgap_rpm_keys }}/RPM-GPG-KEY-cuda"
+docker_rh_repo_base_url: "{{ airgap_mirror_url }}/rpm/el9/docker-ce"
+docker_rh_repo_gpgkey: "{{ airgap_rpm_keys }}/RPM-GPG-KEY-docker-ce"
+nvidia_container_toolkit_repo_base_url: "{{ airgap_mirror_url }}/rpm/el9/nvidia-container-toolkit"
+# Enroot from the bundle's repository, where the GitHub RPMs are signed with the
+# bundle key; the role's RPM-file path fails on the unsigned files.
+enroot_rhel_repo: "{{ airgap_mirror_url }}/rpm/el9/enroot"
+enroot_rhel_repo_gpgkey: "{{ airgap_rpm_keys }}/RPM-GPG-KEY-deepops-airgap"
+EOF
+)
+else
+DISTRO_LABEL="Ubuntu ${UBUNTU_VERSION} (${CODENAME})"
+KEY_URL_LINE='airgap_key_url: "{{ airgap_mirror_url }}/apt/deepops-airgap.asc"'
+OPEN_MODULES_LINE='# nvidia_driver_ubuntu_use_open_kernel_modules: true'
+REPO_VARS=$(cat <<EOF
+enroot_deb_packages:
+  - "{{ airgap_mirror_url }}/files/enroot_{{ enroot_version }}-{{ enroot_release }}_amd64.deb"
+  - "{{ airgap_mirror_url }}/files/enroot+caps_{{ enroot_version }}-{{ enroot_release }}_amd64.deb"
+
+# apt repositories served by the mirror, all signed with the bundle key.
+nvidia_driver_ubuntu_cuda_repo_baseurl: "{{ airgap_mirror_url }}/apt/{{ ansible_distribution_release }}/cuda"
+nvidia_driver_ubuntu_cuda_repo_gpgkey_url: "{{ airgap_key_url }}"
+docker_ubuntu_repo_base_url: "{{ airgap_mirror_url }}/apt/{{ ansible_distribution_release }}/docker"
+docker_ubuntu_repo_gpgkey: "{{ airgap_key_url }}"
+docker_ubuntu_repo_repokey: "${KEY_FPR}"
+nvidia_container_toolkit_repo_base_url: "{{ airgap_mirror_url }}/apt/{{ ansible_distribution_release }}/libnvidia-container"
+nvidia_container_toolkit_repo_gpg_url: "{{ airgap_key_url }}"
+nvidia_docker_repo_base_url: "{{ airgap_mirror_url }}/nvidia-docker"
+nvidia_docker_repo_gpg_url: "{{ airgap_key_url }}"
+nvidia_docker_wrapper_url: "{{ airgap_mirror_url }}/files/nvidia-docker"
+EOF
+)
+fi
+
 cat > "${OUT_DIR}/airgap.yml" <<EOF
 # DeepOps air-gap settings, generated by scripts/airgap/bundle.sh on $(date -u +%Y-%m-%d)
-# for Ubuntu ${UBUNTU_VERSION} (${CODENAME}). Copy to config/airgap.yml and pass it to
+# for ${DISTRO_LABEL}. Copy to config/airgap.yml and pass it to
 # every playbook:  ansible-playbook -e @config/airgap.yml playbooks/slurm-cluster.yml
 #
 # Set this to the address the cluster nodes use to reach the mirror host.
@@ -223,7 +332,7 @@ airgap_http_port: 8080
 airgap_registry_port: 5001
 airgap_mirror_url: "http://{{ airgap_mirror_host }}:{{ airgap_http_port }}"
 airgap_registry: "{{ airgap_mirror_host }}:{{ airgap_registry_port }}"
-airgap_key_url: "{{ airgap_mirror_url }}/apt/deepops-airgap.asc"
+${KEY_URL_LINE}
 
 # NTP: the default pool servers are unreachable. Point chrony at a site server.
 # chrony_config_server: ["ntp.example.internal"]
@@ -238,7 +347,7 @@ airgap_key_url: "{{ airgap_mirror_url }}/apt/deepops-airgap.asc"
 # nvidia_fabric_manager_install: true
 # B200/B300 (NVLink 5) also need these two:
 # nvidia_fabric_manager_nvlink5: true
-# nvidia_driver_ubuntu_use_open_kernel_modules: true
+${OPEN_MODULES_LINE}
 
 # Versions pinned to what the bundle contains.
 slurm_version: "${SLURM_VERSION}"
@@ -258,22 +367,9 @@ hwloc_src_url: "{{ airgap_mirror_url }}/files/hwloc-{{ hwloc_version }}.tar.gz"
 pmix_src_url: "{{ airgap_mirror_url }}/files/pmix-{{ pmix_version }}.tar.bz2"
 nhc_src_url: "{{ airgap_mirror_url }}/files/lbnl-nhc-{{ nhc_version }}.tar.xz"
 slurm_pyxis_tarball_url: "{{ airgap_mirror_url }}/files/pyxis-{{ slurm_pyxis_version }}.tar.gz"
-enroot_deb_packages:
-  - "{{ airgap_mirror_url }}/files/enroot_{{ enroot_version }}-{{ enroot_release }}_amd64.deb"
-  - "{{ airgap_mirror_url }}/files/enroot+caps_{{ enroot_version }}-{{ enroot_release }}_amd64.deb"
 ${HPCSDK_LINE}
 
-# apt repositories served by the mirror, all signed with the bundle key.
-nvidia_driver_ubuntu_cuda_repo_baseurl: "{{ airgap_mirror_url }}/apt/{{ ansible_distribution_release }}/cuda"
-nvidia_driver_ubuntu_cuda_repo_gpgkey_url: "{{ airgap_key_url }}"
-docker_ubuntu_repo_base_url: "{{ airgap_mirror_url }}/apt/{{ ansible_distribution_release }}/docker"
-docker_ubuntu_repo_gpgkey: "{{ airgap_key_url }}"
-docker_ubuntu_repo_repokey: "${KEY_FPR}"
-nvidia_container_toolkit_repo_base_url: "{{ airgap_mirror_url }}/apt/{{ ansible_distribution_release }}/libnvidia-container"
-nvidia_container_toolkit_repo_gpg_url: "{{ airgap_key_url }}"
-nvidia_docker_repo_base_url: "{{ airgap_mirror_url }}/nvidia-docker"
-nvidia_docker_repo_gpg_url: "{{ airgap_key_url }}"
-nvidia_docker_wrapper_url: "{{ airgap_mirror_url }}/files/nvidia-docker"
+${REPO_VARS}
 
 # Container images served by the mirror registry.
 ${IMAGE_VARS}slurm_exporter_build_image: false
@@ -286,9 +382,10 @@ cp "${SCRIPT_DIR}/serve.sh" "${OUT_DIR}/serve.sh"
 cat > "${OUT_DIR}/MANIFEST" <<EOF
 built=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 deepops_commit=$(git -C "${ROOT_DIR}" rev-parse HEAD)
-ubuntu=${UBUNTU_VERSION}
+distro=${DISTRO}
+${RELEASE_LINE}
 codename=${CODENAME}
-target_kernels=${TARGET_KERNELS}
+target_kernels=${TARGET_KERNELS}${TARGET_KERNEL}
 nvidia_driver_branch=${NVIDIA_DRIVER_BRANCH}
 cuda_package=${CUDA_PACKAGE}
 docker_version=${DOCKER_VERSION}
