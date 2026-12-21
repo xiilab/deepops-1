@@ -18,7 +18,8 @@
   with_items:
     - mariadb-server
     - python3-PyMySQL
-    - mailx
+    # EL9 replaced mailx with s-nail, which slurm.conf uses as MailProg.
+    - "{{ 's-nail' if ansible_distribution_major_version | int >= 9 else 'mailx' }}"
     - policycoreutils-python-utils
   when: ansible_os_family == "RedHat"
 
