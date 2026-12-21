@@ -1,8 +1,9 @@
 ---
-# Point every host's apt at the air-gap mirror before deploying.
+# Point every host's package manager at the air-gap mirror before deploying.
 #   ansible-playbook -e @config/airgap.yml playbooks/airgap/apt-mirror-client.yml
-# Runs scripts/airgap/apt-client.sh on each host; see that script for what it
-# changes and docs/airgap/slurm-cluster.md for how to undo it.
+# Runs scripts/airgap/apt-client.sh on Ubuntu and scripts/airgap/yum-client.sh
+# on Red Hat family hosts; see those scripts for what they change and
+# docs/airgap/slurm-cluster.md for how to undo it.
 - hosts: "{{ hostlist | default('all') }}"
   become: true
   gather_facts: false
@@ -14,9 +15,9 @@
           - "'CHANGE_ME' not in airgap_mirror_url"
         fail_msg: "Pass the bundle's airgap.yml with -e @config/airgap.yml and set airgap_mirror_host"
 
-    - name: gather network facts
+    - name: gather network and distribution facts
       setup:
-        gather_subset: ["!all", "!min", "network"]
+        gather_subset: ["!all", "!min", "network", "distribution"]
 
     # deepops_hosts maps node names to the default-route interface. Without a
     # default route the names are left out of /etc/hosts and the NFS mount in
@@ -34,3 +35,10 @@
       script: "{{ playbook_dir }}/../../scripts/airgap/apt-client.sh {{ airgap_mirror_url | quote }}"
       register: apt_client
       changed_when: "'disabled' in apt_client.stdout"
+      when: ansible_os_family == 'Debian'
+
+    - name: point dnf at the air-gap mirror
+      script: "{{ playbook_dir }}/../../scripts/airgap/yum-client.sh {{ airgap_mirror_url | quote }}"
+      register: yum_client
+      changed_when: "'disabled' in yum_client.stdout"
+      when: ansible_os_family == 'RedHat'
