@@ -77,8 +77,17 @@ as_user(){
 
 # Install software dependencies
 case "$ID" in
-    rhel*|centos*)
-        as_sudo "yum -y -q install ${EPEL_URL} |& grep -v 'Nothing to do'"       # Enable EPEL (required for sshpass package)
+    rhel*|centos*|rocky*|almalinux*)
+        if [ "${DEEPOPS_OFFLINE}" = "1" ] ; then
+            # The air-gap mirror serves the DVD and EPEL but not CRB, which EPEL's
+            # python3-virtualenv needs. Use Python 3.12 from AppStream and its
+            # venv module; Ansible 10 needs Python 3.10 or newer anyway.
+            # scripts/airgap/yum-client.sh has already installed epel-release.
+            DEPS_EL=(git python3-libselinux python3.12 sshpass wget)
+            [ "${PYTHON_BIN}" != /usr/bin/python3 ] || PYTHON_BIN=/usr/bin/python3.12
+        else
+            as_sudo "yum -y -q install ${EPEL_URL} |& grep -v 'Nothing to do'"       # Enable EPEL (required for sshpass package)
+        fi
         as_sudo "yum -y -q install ${DEPS_EL[@]}"
         ;;
     ubuntu*)
@@ -98,11 +107,15 @@ case "$ID" in
 esac
 
 # Create virtual environment and install python dependencies
-if command -v virtualenv &> /dev/null ; then
+if command -v virtualenv &> /dev/null || "${PYTHON_BIN}" -m venv --help &> /dev/null ; then
     sudo mkdir -p "${VENV_DIR}"
     sudo chown -R $(id -u):$(id -g) "${VENV_DIR}"
     deactivate nondestructive &> /dev/null
-    virtualenv -q --python="${PYTHON_BIN}" "${VENV_DIR}"
+    if command -v virtualenv &> /dev/null ; then
+        virtualenv -q --python="${PYTHON_BIN}" "${VENV_DIR}"
+    else
+        "${PYTHON_BIN}" -m venv "${VENV_DIR}"
+    fi
     . "${VENV_DIR}/bin/activate"
     as_user "${PIP} install -q --upgrade pip"
     as_user "${PIP} install -q packaging"
