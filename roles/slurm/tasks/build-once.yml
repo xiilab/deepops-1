@@ -84,7 +84,7 @@
 
 - name: install the build host's hwloc, PMIx and Slurm
   unarchive:
-    src: "{{ slurm_build_fetch_dir }}/{{ slurm_build_archive | basename }}"
+    src: "{{ slurm_build_archive_src if slurm_prebuilt else slurm_build_fetch_dir + '/' + (slurm_build_archive | basename) }}"
     dest: /
     extra_opts:
       - --no-overwrite-dir

@@ -30,3 +30,16 @@ slurm_pmix_deps:
 
 slurm_hwloc_deps:
   - "@Development Tools"
+
+# Libraries a Slurm, PMIx and hwloc build from slurm_build_archive_src links
+# against. All are in BaseOS or AppStream, so no CRB repository is needed.
+slurm_runtime_deps:
+  - dbus-libs
+  - http-parser
+  - json-c
+  - libevent
+  - mariadb-connector-c
+  - munge-libs
+  - numactl-libs
+  - pam
+  - zlib

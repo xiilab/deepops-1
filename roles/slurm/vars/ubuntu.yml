@@ -39,3 +39,7 @@ slurm_pmix_deps:
 
 slurm_hwloc_deps:
   - build-essential
+
+# Installed instead of the build dependencies when slurm_build_archive_src is
+# set. Not narrowed to runtime libraries on Ubuntu yet.
+slurm_runtime_deps: "{{ slurm_build_deps }}"
