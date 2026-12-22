@@ -1,0 +1,107 @@
+---
+- name: gather installed packages
+  ansible.builtin.package_facts:
+    manager: auto
+
+- name: install the InfiniBand tools that are missing
+  ansible.builtin.package:
+    name: "{{ infiniband_check_tools | reject('in', ansible_facts.packages) | list }}"
+    state: present
+  when: infiniband_check_tools | reject('in', ansible_facts.packages) | list | length > 0
+
+# One line per port: device port link_layer state rate
+# for example: mlx5_0 1 InfiniBand ACTIVE 400
+- name: read the RDMA ports from sysfs
+  ansible.builtin.shell: |
+    set -o pipefail
+    for p in {{ infiniband_check_sysfs }}/*/ports/*; do
+      [ -e "$p/state" ] || continue
+      dev=$(basename "$(dirname "$(dirname "$p")")")
+      printf '%s %s %s %s %s\n' "$dev" "$(basename "$p")" \
+        "$(cat "$p/link_layer" 2>/dev/null || echo InfiniBand)" \
+        "$(cut -d' ' -f2 "$p/state")" \
+        "$(cut -d' ' -f1 "$p/rate")"
+    done
+  args:
+    executable: /bin/bash
+  register: infiniband_check_sysfs_ports
+  changed_when: false
+
+- name: sort the ports
+  ansible.builtin.set_fact:
+    infiniband_check_ports: "{{ infiniband_check_sysfs_ports.stdout_lines | map('split') | list }}"
+
+- name: pick the active InfiniBand ports
+  ansible.builtin.set_fact:
+    infiniband_check_active: "{{ infiniband_check_ports | selectattr(2, 'eq', 'InfiniBand') | selectattr(3, 'eq', 'ACTIVE') | list }}"
+
+- name: show the ports
+  ansible.builtin.debug:
+    msg: "{{ infiniband_check_ports | map('join', ' ') | list if infiniband_check_ports else 'no RDMA device' }}"
+
+- name: check that the host has an active InfiniBand port
+  ansible.builtin.fail:
+    msg: >-
+      {{ inventory_hostname }} has no InfiniBand port in the ACTIVE state
+      ({{ infiniband_check_ports | map('join', ' ') | join(', ') if infiniband_check_ports else 'no RDMA device' }}).
+      DOWN: check the cable and the switch port. INIT: the link is up but no
+      subnet manager has configured it; start one (see sminfo). No RDMA device:
+      the driver is not loaded.
+  when: infiniband_check_require_active | bool and infiniband_check_active | length == 0
+
+- name: check the port rates
+  ansible.builtin.fail:
+    msg: >-
+      {{ inventory_hostname }}: ports below {{ infiniband_check_expected_rate }} Gb/s:
+      {{ infiniband_check_active | rejectattr(4, 'eq', infiniband_check_expected_rate | string) | map('join', ' ') | join(', ') }}.
+      Check the cable, the switch port speed and the adapter firmware.
+  when:
+    - infiniband_check_expected_rate | string | length > 0
+    - infiniband_check_active | rejectattr(4, 'eq', infiniband_check_expected_rate | string) | list | length > 0
+
+- name: ask the subnet manager through each active port
+  ansible.builtin.command: "sminfo -C {{ item[0] }} -P {{ item[1] }}"
+  loop: "{{ infiniband_check_active }}"
+  loop_control:
+    label: "{{ item[0] }}/{{ item[1] }}"
+  register: infiniband_check_sminfo
+  changed_when: false
+  failed_when: false
+  when: infiniband_check_sm | bool
+
+- name: check that a subnet manager answers
+  ansible.builtin.fail:
+    msg: >-
+      {{ inventory_hostname }}: no subnet manager answers on
+      {% for r in infiniband_check_sminfo.results | selectattr('rc', 'defined') | selectattr('rc', 'ne', 0) %}{{ r.item[0] }}/{{ r.item[1] }}
+      ({{ (r.stderr | default('', true) or r.msg | default('')) | trim }}){{ ', ' if not loop.last }}{% endfor %}.
+      Start a subnet manager on a node (opensm) or the switch, or check that the
+      one in use manages this fabric.
+  when:
+    - infiniband_check_sm | bool
+    - infiniband_check_sminfo.results | default([]) | selectattr('rc', 'defined') | selectattr('rc', 'ne', 0) | list | length > 0
+
+- name: show the subnet manager
+  ansible.builtin.debug:
+    msg: "{{ infiniband_check_sminfo.results | selectattr('rc', 'defined') | map(attribute='stdout') | unique | list }}"
+  when: infiniband_check_sm | bool and infiniband_check_active | length > 0
+
+- name: look for the Enroot environment files
+  ansible.builtin.shell: "grep -ls '^MELLANOX_VISIBLE_DEVICES=' /etc/enroot/environ.d/*.env || true"
+  register: infiniband_check_enroot_env
+  changed_when: false
+  when: infiniband_check_enroot | bool
+
+- name: check that containers get the InfiniBand devices
+  ansible.builtin.fail:
+    msg: >-
+      {{ inventory_hostname }}: Enroot is installed but no file in
+      /etc/enroot/environ.d sets MELLANOX_VISIBLE_DEVICES, so Pyxis containers
+      get no /dev/infiniband and NCCL falls back to TCP sockets.
+      playbooks/container/pyxis.yml sets it only on DGX systems; set
+      enroot_environ_config_files: "{{ '{{' }} enroot_environ_config_files_dgx {{ '}}' }}"
+      in config/group_vars/all.yml and run playbooks/container/pyxis.yml again.
+  when:
+    - infiniband_check_enroot | bool
+    - infiniband_check_enroot_env.stdout | length == 0
+    - "'enroot' in ansible_facts.packages or 'enroot+caps' in ansible_facts.packages"

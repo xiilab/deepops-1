@@ -1,0 +1,24 @@
+---
+# Tools the checks use. They are installed only when missing, so the packages a
+# DOCA or MLNX_OFED installation already put on the node are left alone.
+infiniband_check_tools:
+  - infiniband-diags  # sminfo, ibstat
+  - ibverbs-utils     # ibv_devinfo
+  - perftest          # ib_write_bw for the bandwidth test in the docs
+
+# Fail on a host that has no InfiniBand port in the ACTIVE state.
+infiniband_check_require_active: true
+
+# Expected rate of every active port in Gb/s, as /sys reports it (for example
+# 400 for NDR, 800 for XDR). Empty: report the rates without checking them.
+infiniband_check_expected_rate: ""
+
+# Ask the subnet manager through every active port with sminfo.
+infiniband_check_sm: true
+
+# Fail when Enroot is installed but would not pass the InfiniBand devices into
+# containers (no MELLANOX_VISIBLE_DEVICES in /etc/enroot/environ.d).
+infiniband_check_enroot: true
+
+# Where the kernel lists the RDMA devices. Changed only by tests.
+infiniband_check_sysfs: /sys/class/infiniband

@@ -1,0 +1,13 @@
+---
+# Checks the InfiniBand ports of the GPU nodes before running jobs over them:
+# every host needs an ACTIVE InfiniBand port, and a subnet manager has to answer
+# through each active port. Installs infiniband-diags, ibverbs-utils and
+# perftest when they are missing; does not install or change the driver.
+#
+#   ansible-playbook playbooks/utilities/infiniband-check.yml
+#   ansible-playbook playbooks/utilities/infiniband-check.yml -e infiniband_check_expected_rate=800
+#   ansible-playbook playbooks/utilities/infiniband-check.yml -e hostlist=slurm-cluster
+- hosts: "{{ hostlist | default('slurm-node') }}"
+  become: true
+  roles:
+    - infiniband_check
