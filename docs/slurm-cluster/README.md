@@ -190,6 +190,8 @@ Now that Slurm is installed, try a ["Hello World" example using MPI](../../workl
 
 Read through the [slurm usage guide](slurm-usage.md) for more information.
 
+On clusters with InfiniBand, check the fabric and confirm that jobs use it as described in [Checking InfiniBand](infiniband.md).
+
 ## Prolog and Epilog
 
 The default Slurm deployment includes a collection of prolog and epilog scripts that should be modified to suit a particular system.

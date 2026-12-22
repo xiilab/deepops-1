@@ -180,6 +180,11 @@ Extra-vars take precedence over `config/group_vars`, so versions and URLs in
 `airgap.yml` win. To change a version (for example Slurm), rebuild the bundle
 rather than editing `airgap.yml`: the mirror only holds what the bundle fetched.
 
+For InfiniBand clusters, check the fabric after the deployment as described in
+[Checking InfiniBand](../slurm-cluster/infiniband.md). The bundle contains the
+tools that guide installs (`infiniband-diags`, `ibverbs-utils`, `perftest`), but
+not the InfiniBand driver: the nodes need it already.
+
 ### NVSwitch systems (HGX and DGX H100, H200, B200, B300)
 
 CUDA cannot use the GPUs of an NVSwitch system until Fabric Manager runs.
