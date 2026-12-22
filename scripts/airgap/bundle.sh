@@ -6,6 +6,9 @@
 #   TARGET_KERNELS="$(ssh node1 uname -r)" UBUNTU_VERSION=22.04 \
 #       ./scripts/airgap/bundle.sh
 #
+# EXTRA_IMAGES="nvcr.io/nvidia/tensorrt-llm/release:1.3.0" adds job images
+# that the mirror registry serves next to the DeepOps images.
+#
 # Output: OUT_DIR (default ./deepops-airgap-<ubuntu>) containing
 #   deepops/        this repository with Galaxy content and kubespray vendored
 #   mirror/         apt repositories, source tarballs (served by serve.sh)
@@ -28,6 +31,7 @@ DOCKER_VERSION="${DOCKER_VERSION:-28.3.3}"            # kubespray docker_version
 CONTAINERD_VERSION="${CONTAINERD_VERSION:-1.6.32-1}"   # kubespray docker_containerd_version 1.6.32
 WITH_HPCSDK="${WITH_HPCSDK:-0}"                        # 1 = include the NVIDIA HPC SDK (several GB)
 RESUME="${RESUME:-0}"                                  # 1 = reuse apt packages already in OUT_DIR
+EXTRA_IMAGES="${EXTRA_IMAGES:-}"                        # more images for jobs (space separated), served by the mirror registry
 
 # Versions scripts/setup.sh installs; keep in sync with that file.
 ANSIBLE_VERSION="${ANSIBLE_VERSION:-10.7.0}"
@@ -179,6 +183,8 @@ IMAGES=(
     "slurm_exporter_container|${SLURM_EXPORTER}"
     "-|${NGINX_IMAGE}"
 )
+# Job images (for example a runtime image). Saved compressed: they can be tens of GB.
+for ref in ${EXTRA_IMAGES}; do IMAGES+=("extra|${ref}"); done
 log "building ${SLURM_EXPORTER}"
 X="${WORK}/slurm-exporter"
 mkdir -p "${X}"
@@ -202,6 +208,13 @@ for entry in "${IMAGES[@]}"; do
     tar="$(echo "${ref}" | tr '/:' '__').tar"
     if [ "${ref}" = "${SLURM_EXPORTER}" ]; then
         docker save -o "${OUT_DIR}/images/${tar}" "${ref}"
+    elif [ "${var}" = "extra" ]; then
+        log "pulling ${ref}"
+        docker pull -q --platform linux/amd64 "$(qualify "${ref}")" >/dev/null
+        tar="${tar}.gz"
+        docker save "$(qualify "${ref}")" | "$(command -v pigz || echo gzip)" > "${OUT_DIR}/images/${tar}"
+        log "  ${tar} ($(du -h "${OUT_DIR}/images/${tar}" | cut -f1))"
+        var="-"
     else
         log "pulling ${ref}"
         docker pull -q --platform linux/amd64 "$(qualify "${ref}")" >/dev/null
@@ -295,6 +308,7 @@ docker_version=${DOCKER_VERSION}
 containerd_version=${CONTAINERD_VERSION}
 key_fingerprint=${KEY_FPR}
 nginx_image=${NGINX_IMAGE}
+extra_images=${EXTRA_IMAGES}
 EOF
 log "bundle ready: ${OUT_DIR} ($(du -sh "${OUT_DIR}" | cut -f1))"
 log "next: copy it to the site, run 'sudo ./serve.sh <mirror address>' on the mirror host"

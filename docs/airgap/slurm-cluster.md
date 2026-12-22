@@ -55,6 +55,16 @@ the kernel version the nodes run.
    (`cuda-toolkit-13-0`), `WITH_HPCSDK=1` (adds the HPC SDK, off by default),
    `OUT_DIR`.
 
+   To ship container images for jobs as well, list them in `EXTRA_IMAGES`
+   (space separated). The mirror registry serves them next to the DeepOps
+   images. They are saved compressed, but a runtime image still adds about as
+   much as its compressed size on the registry (17.6 GB for TensorRT-LLM 1.3.0):
+
+   ```bash
+   EXTRA_IMAGES="nvcr.io/nvidia/tensorrt-llm/release:1.3.0" \
+       TARGET_KERNELS="5.15.0-130-generic" UBUNTU_VERSION=22.04 ./scripts/airgap/bundle.sh
+   ```
+
    Expected last lines:
 
    ```
@@ -208,6 +218,29 @@ Blackwell GPUs work only with the open kernel modules. `slurm-cluster.yml`
 then installs Fabric Manager on `slurm-node` after the driver and waits until
 `nvidia-smi -q` reports the fabric as `Completed` / `Success`. The bundle always
 contains these packages, so no rebuild is needed.
+
+### Job images
+
+Images listed in `EXTRA_IMAGES` (step 1) are in the mirror registry under the
+same path without the registry host, for example
+`nvidia/tensorrt-llm/release:1.3.0`. Pyxis can pull them directly:
+
+```bash
+srun --container-image=10.0.0.5:5001#nvidia/tensorrt-llm/release:1.3.0 trtllm-serve --help
+```
+
+For a large image, convert it once to a squashfs file on shared storage
+instead: otherwise every node downloads and converts the whole image the first
+time a job uses it. With the default NFS `/home`:
+
+```bash
+mkdir -p ~/images
+srun -N 1 enroot import -o ~/images/tensorrt-llm-release-1.3.0.sqsh \
+    'docker://10.0.0.5:5001#nvidia/tensorrt-llm/release:1.3.0'
+srun --container-image=$HOME/images/tensorrt-llm-release-1.3.0.sqsh trtllm-serve --help
+```
+
+Both need `ENROOT_ALLOW_HTTP` from step 3.
 
 ## Limitations
 
