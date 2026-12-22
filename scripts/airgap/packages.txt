@@ -87,5 +87,11 @@ squashfs-tools
 zstd
 libcap2-bin
 
+# playbooks/utilities/infiniband-check.yml (installed only when missing, for
+# nodes whose InfiniBand driver did not bring these tools)
+infiniband-diags
+ibverbs-utils
+perftest
+
 # docker modules used by the registry and monitoring roles
 python3-docker
